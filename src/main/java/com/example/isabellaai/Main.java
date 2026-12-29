@@ -1,13 +1,21 @@
 
 package com.example.isabellaai;
 
+import com.google.gson.Gson;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
 import com.sun.net.httpserver.HttpServer;
 import com.sun.net.httpserver.HttpExchange;
+
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 
 public class Main {
+
+    private static final Gson gson = new Gson();
 
     public static void main(String[] args) throws IOException {
 
@@ -20,30 +28,170 @@ public class Main {
         );
 
         server.createContext("/", exchange -> {
-            String resposta = "Isabella AI: sistema online!";
-            enviarResposta(exchange, resposta);
+            enviar(exchange, 200, "Isabella AI: sistema online!");
         });
 
         server.createContext("/status", exchange -> {
-            String resposta = "{\"status\":\"online\",\"personagem\":\"Isabella Monteiro\"}";
-            exchange.getResponseHeaders().set(
-                "Content-Type", "application/json; charset=UTF-8"
+
+            JsonObject resposta = new JsonObject();
+            resposta.addProperty("status", "online");
+            resposta.addProperty(
+                "personagem", "Isabella Monteiro"
             );
-            enviarResposta(exchange, resposta);
+
+            enviarJson(exchange, 200, resposta);
+        });
+
+        server.createContext("/chat", exchange -> {
+
+            if (!exchange.getRequestMethod().equals("POST")) {
+                enviarErro(exchange, 405, "Método não permitido.");
+                return;
+            }
+
+            String tokenConfigurado =
+                System.getenv("API_ACCESS_TOKEN");
+
+            String autorizacao =
+                exchange.getRequestHeaders().getFirst("Authorization");
+
+            if (tokenConfigurado == null ||
+                tokenConfigurado.isBlank()) {
+
+                enviarErro(
+                    exchange, 503,
+                    "Servidor ainda não configurado."
+                );
+                return;
+            }
+
+            String esperado = "Bearer " + tokenConfigurado;
+
+            if (autorizacao == null ||
+                !MessageDigest.isEqual(
+                    esperado.getBytes(StandardCharsets.UTF_8),
+                    autorizacao.getBytes(StandardCharsets.UTF_8)
+                )) {
+
+                enviarErro(exchange, 401, "Acesso não autorizado.");
+                return;
+            }
+
+            try {
+
+                byte[] dados = exchange.getRequestBody()
+                    .readNBytes(32769);
+
+                if (dados.length > 32768) {
+                    enviarErro(
+                        exchange, 413,
+                        "Mensagem muito grande."
+                    );
+                    return;
+                }
+
+                String corpo = new String(
+                    dados, StandardCharsets.UTF_8
+                );
+
+                JsonObject entrada = JsonParser
+                    .parseString(corpo)
+                    .getAsJsonObject();
+
+                if (!entrada.has("message") ||
+                    !entrada.get("message").isJsonPrimitive()) {
+
+                    enviarErro(
+                        exchange, 400,
+                        "Campo message obrigatório."
+                    );
+                    return;
+                }
+
+                String mensagem =
+                    entrada.get("message").getAsString();
+
+                if (mensagem.isBlank()) {
+                    enviarErro(
+                        exchange, 400,
+                        "A mensagem não pode estar vazia."
+                    );
+                    return;
+                }
+
+                MotorConversa motor = new MotorConversa(
+                    ConfiguracaoIA.criarGerenciador()
+                );
+
+                String resposta = motor.conversar(mensagem);
+
+                JsonObject saida = new JsonObject();
+                saida.addProperty("status", "success");
+                saida.addProperty("response", resposta);
+
+                enviarJson(exchange, 200, saida);
+
+            } catch (Exception e) {
+
+                System.err.println(
+                    "Erro ao processar conversa: "
+                    + e.getClass().getSimpleName()
+                );
+
+                enviarErro(
+                    exchange, 503,
+                    "Não foi possível gerar uma resposta agora."
+                );
+            }
         });
 
         server.start();
 
-        System.out.println("Isabella AI iniciada na porta " + port);
+        System.out.println(
+            "Isabella AI iniciada na porta " + port
+        );
     }
 
-    private static void enviarResposta(
-        HttpExchange exchange, String resposta
+    private static void enviarErro(
+        HttpExchange exchange,
+        int codigo,
+        String mensagem
     ) throws IOException {
 
-        byte[] dados = resposta.getBytes(StandardCharsets.UTF_8);
+        JsonObject erro = new JsonObject();
+        erro.addProperty("status", "error");
+        erro.addProperty("message", mensagem);
 
-        exchange.sendResponseHeaders(200, dados.length);
+        enviarJson(exchange, codigo, erro);
+    }
+
+    private static void enviarJson(
+        HttpExchange exchange,
+        int codigo,
+        JsonObject objeto
+    ) throws IOException {
+
+        exchange.getResponseHeaders().set(
+            "Content-Type",
+            "application/json; charset=UTF-8"
+        );
+
+        enviar(
+            exchange, codigo, gson.toJson(objeto)
+        );
+    }
+
+    private static void enviar(
+        HttpExchange exchange,
+        int codigo,
+        String resposta
+    ) throws IOException {
+
+        byte[] dados = resposta.getBytes(
+            StandardCharsets.UTF_8
+        );
+
+        exchange.sendResponseHeaders(codigo, dados.length);
 
         try (var saida = exchange.getResponseBody()) {
             saida.write(dados);
