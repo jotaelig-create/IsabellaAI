@@ -1,4 +1,3 @@
-
 package com.example.isabellaai;
 
 import com.google.gson.Gson;
@@ -16,6 +15,17 @@ import java.security.MessageDigest;
 public class Main {
 
     private static final Gson gson = new Gson();
+
+    // Memória compartilhada durante a execução do servidor.
+    private static final MemoriaConversa MEMORIA =
+        new MemoriaConversa();
+
+    // Um único motor para todas as requisições.
+    private static final MotorConversa MOTOR =
+        new MotorConversa(
+            ConfiguracaoIA.criarGerenciador(),
+            MEMORIA
+        );
 
     public static void main(String[] args) throws IOException {
 
@@ -119,11 +129,26 @@ public class Main {
                     return;
                 }
 
-                MotorConversa motor = new MotorConversa(
-                    ConfiguracaoIA.criarGerenciador()
-                );
+                String sessao = "painel-principal";
 
-                String resposta = motor.conversar(mensagem);
+                if (entrada.has("sessionId") &&
+                    entrada.get("sessionId").isJsonPrimitive()) {
+
+                    sessao = entrada.get("sessionId").getAsString();
+                }
+
+                if (!sessao.matches("[A-Za-z0-9_-]{1,64}")) {
+                    enviarErro(
+                        exchange, 400,
+                        "Identificador de sessão inválido."
+                    );
+                    return;
+                }
+
+                String resposta = MOTOR.conversar(
+                    sessao,
+                    mensagem
+                );
 
                 JsonObject saida = new JsonObject();
                 saida.addProperty("status", "success");
@@ -191,10 +216,18 @@ public class Main {
             StandardCharsets.UTF_8
         );
 
-        exchange.sendResponseHeaders(codigo, dados.length);
+        boolean head = exchange.getRequestMethod()
+            .equalsIgnoreCase("HEAD");
 
-        try (var saida = exchange.getResponseBody()) {
-            saida.write(dados);
+        exchange.sendResponseHeaders(
+            codigo,
+            head ? -1 : dados.length
+        );
+
+        if (!head) {
+            try (var saida = exchange.getResponseBody()) {
+                saida.write(dados);
+            }
         }
     }
 }
