@@ -1,3 +1,4 @@
+
 package com.example.isabellaai;
 
 import com.google.gson.Gson;
@@ -38,15 +39,21 @@ public class Main {
         );
 
         server.createContext("/", exchange -> {
-            enviar(exchange, 200, "Isabella AI: sistema online!");
+            enviar(
+                exchange,
+                200,
+                "Isabella AI: sistema online!"
+            );
         });
 
         server.createContext("/status", exchange -> {
 
             JsonObject resposta = new JsonObject();
+
             resposta.addProperty("status", "online");
             resposta.addProperty(
-                "personagem", "Isabella Monteiro"
+                "personagem",
+                "Isabella Monteiro"
             );
 
             enviarJson(exchange, 200, resposta);
@@ -55,7 +62,11 @@ public class Main {
         server.createContext("/chat", exchange -> {
 
             if (!exchange.getRequestMethod().equals("POST")) {
-                enviarErro(exchange, 405, "Método não permitido.");
+                enviarErro(
+                    exchange,
+                    405,
+                    "Método não permitido."
+                );
                 return;
             }
 
@@ -63,13 +74,15 @@ public class Main {
                 System.getenv("API_ACCESS_TOKEN");
 
             String autorizacao =
-                exchange.getRequestHeaders().getFirst("Authorization");
+                exchange.getRequestHeaders()
+                    .getFirst("Authorization");
 
             if (tokenConfigurado == null ||
                 tokenConfigurado.isBlank()) {
 
                 enviarErro(
-                    exchange, 503,
+                    exchange,
+                    503,
                     "Servidor ainda não configurado."
                 );
                 return;
@@ -83,7 +96,11 @@ public class Main {
                     autorizacao.getBytes(StandardCharsets.UTF_8)
                 )) {
 
-                enviarErro(exchange, 401, "Acesso não autorizado.");
+                enviarErro(
+                    exchange,
+                    401,
+                    "Acesso não autorizado."
+                );
                 return;
             }
 
@@ -94,14 +111,16 @@ public class Main {
 
                 if (dados.length > 32768) {
                     enviarErro(
-                        exchange, 413,
+                        exchange,
+                        413,
                         "Mensagem muito grande."
                     );
                     return;
                 }
 
                 String corpo = new String(
-                    dados, StandardCharsets.UTF_8
+                    dados,
+                    StandardCharsets.UTF_8
                 );
 
                 JsonObject entrada = JsonParser
@@ -112,7 +131,8 @@ public class Main {
                     !entrada.get("message").isJsonPrimitive()) {
 
                     enviarErro(
-                        exchange, 400,
+                        exchange,
+                        400,
                         "Campo message obrigatório."
                     );
                     return;
@@ -123,7 +143,8 @@ public class Main {
 
                 if (mensagem.isBlank()) {
                     enviarErro(
-                        exchange, 400,
+                        exchange,
+                        400,
                         "A mensagem não pode estar vazia."
                     );
                     return;
@@ -139,7 +160,8 @@ public class Main {
 
                 if (!sessao.matches("[A-Za-z0-9_-]{1,64}")) {
                     enviarErro(
-                        exchange, 400,
+                        exchange,
+                        400,
                         "Identificador de sessão inválido."
                     );
                     return;
@@ -151,6 +173,7 @@ public class Main {
                 );
 
                 JsonObject saida = new JsonObject();
+
                 saida.addProperty("status", "success");
                 saida.addProperty("response", resposta);
 
@@ -159,14 +182,43 @@ public class Main {
             } catch (Exception e) {
 
                 System.err.println(
-                    "Erro ao processar conversa: "
-                    + e.getClass().getSimpleName()
+                    "=================================="
                 );
 
-                enviarErro(
-                    exchange, 503,
-                    "Não foi possível gerar uma resposta agora."
+                System.err.println(
+                    "ERRO AO PROCESSAR CONVERSA"
                 );
+
+                System.err.println(
+                    "Tipo: " + e.getClass().getName()
+                );
+
+                System.err.println(
+                    "Mensagem: " + e.getMessage()
+                );
+
+                System.err.println(
+                    "Detalhes completos:"
+                );
+
+                e.printStackTrace(System.err);
+
+                System.err.println(
+                    "=================================="
+                );
+
+                try {
+                    enviarErro(
+                        exchange,
+                        503,
+                        "Não foi possível gerar uma resposta agora."
+                    );
+                } catch (IOException erroResposta) {
+                    System.err.println(
+                        "Erro ao enviar resposta HTTP:"
+                    );
+                    erroResposta.printStackTrace(System.err);
+                }
             }
         });
 
@@ -184,6 +236,7 @@ public class Main {
     ) throws IOException {
 
         JsonObject erro = new JsonObject();
+
         erro.addProperty("status", "error");
         erro.addProperty("message", mensagem);
 
@@ -202,7 +255,9 @@ public class Main {
         );
 
         enviar(
-            exchange, codigo, gson.toJson(objeto)
+            exchange,
+            codigo,
+            gson.toJson(objeto)
         );
     }
 
