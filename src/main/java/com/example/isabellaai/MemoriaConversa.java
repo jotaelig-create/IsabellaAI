@@ -13,33 +13,51 @@ import java.util.Map;
 
 public class MemoriaConversa {
 
-    private static final String DATABASE_URL =
-        System.getenv("DATABASE_URL");
-
-    private static final String DB_USER =
-        System.getenv("DB_USER");
-
-    private static final String DB_PASSWORD =
-        System.getenv("DB_PASSWORD");
-
     private Connection conectar() throws SQLException {
 
-        if (DATABASE_URL == null || DATABASE_URL.isBlank()) {
-            throw new SQLException("DATABASE_URL não configurada.");
+        String databaseUrl = System.getenv("DATABASE_URL");
+        String dbUser = System.getenv("DB_USER");
+        String dbPassword = System.getenv("DB_PASSWORD");
+
+        System.out.println("=== DIAGNÓSTICO SUPABASE ===");
+
+        System.out.println(
+            "DATABASE_URL configurada: " +
+            (databaseUrl != null && !databaseUrl.isBlank())
+        );
+
+        System.out.println(
+            "DB_USER carregado: " +
+            (dbUser == null ? "NULL" : dbUser)
+        );
+
+        System.out.println(
+            "DB_PASSWORD configurada: " +
+            (dbPassword != null && !dbPassword.isBlank())
+        );
+
+        if (databaseUrl == null || databaseUrl.isBlank()) {
+            throw new SQLException(
+                "DATABASE_URL não configurada."
+            );
         }
 
-        if (DB_USER == null || DB_USER.isBlank()) {
-            throw new SQLException("DB_USER não configurado.");
+        if (dbUser == null || dbUser.isBlank()) {
+            throw new SQLException(
+                "DB_USER não configurado."
+            );
         }
 
-        if (DB_PASSWORD == null || DB_PASSWORD.isBlank()) {
-            throw new SQLException("DB_PASSWORD não configurada.");
+        if (dbPassword == null || dbPassword.isBlank()) {
+            throw new SQLException(
+                "DB_PASSWORD não configurada."
+            );
         }
 
         return DriverManager.getConnection(
-            DATABASE_URL,
-            DB_USER,
-            DB_PASSWORD
+            databaseUrl,
+            dbUser,
+            dbPassword
         );
     }
 
@@ -60,7 +78,8 @@ public class MemoriaConversa {
 
         try (
             Connection conexao = conectar();
-            PreparedStatement comando = conexao.prepareStatement(sql)
+            PreparedStatement comando =
+                conexao.prepareStatement(sql)
         ) {
 
             comando.setString(1, "internal");
@@ -70,10 +89,18 @@ public class MemoriaConversa {
 
                 while (resultado.next()) {
 
-                    Map<String, String> mensagem = new HashMap<>();
+                    Map<String, String> mensagem =
+                        new HashMap<>();
 
-                    mensagem.put("role", resultado.getString("role"));
-                    mensagem.put("content", resultado.getString("content"));
+                    mensagem.put(
+                        "role",
+                        resultado.getString("role")
+                    );
+
+                    mensagem.put(
+                        "content",
+                        resultado.getString("content")
+                    );
 
                     historico.add(0, mensagem);
                 }
@@ -122,8 +149,10 @@ public class MemoriaConversa {
 
             try {
 
-                try (PreparedStatement comando =
-                    conexao.prepareStatement(inserir)) {
+                try (
+                    PreparedStatement comando =
+                        conexao.prepareStatement(inserir)
+                ) {
 
                     comando.setString(1, "internal");
                     comando.setString(2, sessao);
@@ -134,8 +163,10 @@ public class MemoriaConversa {
                     comando.executeUpdate();
                 }
 
-                try (PreparedStatement comando =
-                    conexao.prepareStatement(limitar)) {
+                try (
+                    PreparedStatement comando =
+                        conexao.prepareStatement(limitar)
+                ) {
 
                     comando.setString(1, "internal");
                     comando.setString(2, sessao);
@@ -172,7 +203,8 @@ public class MemoriaConversa {
 
         try (
             Connection conexao = conectar();
-            PreparedStatement comando = conexao.prepareStatement(sql)
+            PreparedStatement comando =
+                conexao.prepareStatement(sql)
         ) {
 
             comando.setString(1, "internal");
