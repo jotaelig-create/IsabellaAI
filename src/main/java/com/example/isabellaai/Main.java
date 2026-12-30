@@ -26,6 +26,9 @@ public class Main {
             MEMORIA
         );
 
+    private static final ElevenLabsService ELEVENLABS =
+        new ElevenLabsService();
+
     public static void main(String[] args) throws IOException {
 
         int port = Integer.parseInt(
@@ -37,11 +40,7 @@ public class Main {
         );
 
         server.createContext("/", exchange -> {
-            enviar(
-                exchange,
-                200,
-                "Isabella AI: sistema online!"
-            );
+            enviar(exchange, 200, "Isabella AI: sistema online!");
         });
 
         server.createContext("/status", exchange -> {
@@ -49,10 +48,7 @@ public class Main {
             JsonObject resposta = new JsonObject();
 
             resposta.addProperty("status", "online");
-            resposta.addProperty(
-                "personagem",
-                "Isabella Monteiro"
-            );
+            resposta.addProperty("personagem", "Isabella Monteiro");
 
             enviarJson(exchange, 200, resposta);
         });
@@ -60,45 +56,12 @@ public class Main {
         server.createContext("/chat", exchange -> {
 
             if (!exchange.getRequestMethod().equals("POST")) {
-                enviarErro(
-                    exchange,
-                    405,
-                    "Método não permitido."
-                );
+                enviarErro(exchange, 405, "Método não permitido.");
                 return;
             }
 
-            String tokenConfigurado =
-                System.getenv("API_ACCESS_TOKEN");
-
-            String autorizacao =
-                exchange.getRequestHeaders()
-                    .getFirst("Authorization");
-
-            if (tokenConfigurado == null ||
-                tokenConfigurado.isBlank()) {
-
-                enviarErro(
-                    exchange,
-                    503,
-                    "Servidor ainda não configurado."
-                );
-                return;
-            }
-
-            String esperado = "Bearer " + tokenConfigurado;
-
-            if (autorizacao == null ||
-                !MessageDigest.isEqual(
-                    esperado.getBytes(StandardCharsets.UTF_8),
-                    autorizacao.getBytes(StandardCharsets.UTF_8)
-                )) {
-
-                enviarErro(
-                    exchange,
-                    401,
-                    "Acesso não autorizado."
-                );
+            if (!autorizado(exchange)) {
+                enviarErro(exchange, 401, "Acesso não autorizado.");
                 return;
             }
 
@@ -108,137 +71,47 @@ public class Main {
                     .readNBytes(32769);
 
                 if (dados.length > 32768) {
-                    enviarErro(
-                        exchange,
-                        413,
-                        "Mensagem muito grande."
-                    );
+                    enviarErro(exchange, 413, "Mensagem muito grande.");
                     return;
                 }
-
-                String corpo = new String(
-                    dados,
-                    StandardCharsets.UTF_8
-                );
 
                 JsonObject entrada = JsonParser
-                    .parseString(corpo)
+                    .parseString(new String(dados, StandardCharsets.UTF_8))
                     .getAsJsonObject();
 
-                // Mensagem
                 if (!entrada.has("message") ||
-                    entrada.get("message").isJsonNull() ||
                     !entrada.get("message").isJsonPrimitive()) {
-
-                    enviarErro(
-                        exchange,
-                        400,
-                        "Campo message obrigatório."
-                    );
+                    enviarErro(exchange, 400, "Campo message obrigatório.");
                     return;
                 }
 
-                String mensagem =
-                    entrada.get("message").getAsString();
+                String mensagem = entrada.get("message").getAsString();
 
                 if (mensagem.isBlank()) {
-                    enviarErro(
-                        exchange,
-                        400,
-                        "A mensagem não pode estar vazia."
-                    );
+                    enviarErro(exchange, 400, "A mensagem não pode estar vazia.");
                     return;
                 }
 
-                // Sessão
-                String sessao = "painel-principal";
+                String sessao = entrada.has("sessionId")
+                    ? entrada.get("sessionId").getAsString()
+                    : "painel-principal";
 
-                if (entrada.has("sessionId")) {
+                String plataforma = entrada.has("platform")
+                    ? entrada.get("platform").getAsString()
+                    : "internal";
 
-                    if (entrada.get("sessionId").isJsonNull() ||
-                        !entrada.get("sessionId").isJsonPrimitive()) {
+                String usuarioId = entrada.has("userId")
+                    ? entrada.get("userId").getAsString()
+                    : sessao;
 
-                        enviarErro(
-                            exchange,
-                            400,
-                            "Identificador de sessão inválido."
-                        );
-                        return;
-                    }
+                if (!sessao.matches("[A-Za-z0-9_-]{1,64}") ||
+                    !plataforma.matches("[A-Za-z0-9_-]{1,32}") ||
+                    !usuarioId.matches("[A-Za-z0-9_-]{1,128}")) {
 
-                    sessao = entrada.get("sessionId").getAsString();
-                }
-
-                if (!sessao.matches("[A-Za-z0-9_-]{1,64}")) {
-                    enviarErro(
-                        exchange,
-                        400,
-                        "Identificador de sessão inválido."
-                    );
+                    enviarErro(exchange, 400, "Identificador inválido.");
                     return;
                 }
 
-                // Plataforma
-                // Mantém compatibilidade com o CodeAssist antigo.
-                String plataforma = "internal";
-
-                if (entrada.has("platform")) {
-
-                    if (entrada.get("platform").isJsonNull() ||
-                        !entrada.get("platform").isJsonPrimitive()) {
-
-                        enviarErro(
-                            exchange,
-                            400,
-                            "Identificador de plataforma inválido."
-                        );
-                        return;
-                    }
-
-                    plataforma =
-                        entrada.get("platform").getAsString();
-                }
-
-                if (!plataforma.matches("[A-Za-z0-9_-]{1,32}")) {
-                    enviarErro(
-                        exchange,
-                        400,
-                        "Identificador de plataforma inválido."
-                    );
-                    return;
-                }
-
-                // Usuário
-                // No formato antigo, usa a sessão como identificador.
-                String usuarioId = sessao;
-
-                if (entrada.has("userId")) {
-
-                    if (entrada.get("userId").isJsonNull() ||
-                        !entrada.get("userId").isJsonPrimitive()) {
-
-                        enviarErro(
-                            exchange,
-                            400,
-                            "Identificador de usuário inválido."
-                        );
-                        return;
-                    }
-
-                    usuarioId =
-                        entrada.get("userId").getAsString();
-                }
-
-                if (!usuarioId.matches("[A-Za-z0-9_-]{1,128}")) {
-                    enviarErro(
-                        exchange,
-                        400,
-                        "Identificador de usuário inválido."
-                    );
-                    return;
-                }
-
-                // Chama o novo método com os três identificadores.
                 String resposta = MOTOR.conversar(
                     plataforma,
                     usuarioId,
@@ -247,7 +120,6 @@ public class Main {
                 );
 
                 JsonObject saida = new JsonObject();
-
                 saida.addProperty("status", "success");
                 saida.addProperty("response", resposta);
 
@@ -255,52 +127,124 @@ public class Main {
 
             } catch (Exception e) {
 
-                System.err.println(
-                    "=================================="
-                );
-
-                System.err.println(
-                    "ERRO AO PROCESSAR CONVERSA"
-                );
-
-                System.err.println(
-                    "Tipo: " + e.getClass().getName()
-                );
-
-                System.err.println(
-                    "Mensagem: " + e.getMessage()
-                );
-
-                System.err.println(
-                    "Detalhes completos:"
-                );
-
-                e.printStackTrace(System.err);
-
-                System.err.println(
-                    "=================================="
-                );
+                registrarErro("ERRO AO PROCESSAR CONVERSA", e);
 
                 try {
-                    enviarErro(
-                        exchange,
-                        503,
-                        "Não foi possível gerar uma resposta agora."
-                    );
-                } catch (IOException erroResposta) {
-                    System.err.println(
-                        "Erro ao enviar resposta HTTP:"
-                    );
-                    erroResposta.printStackTrace(System.err);
+                    enviarErro(exchange, 503,
+                        "Não foi possível gerar uma resposta agora.");
+                } catch (IOException erro) {
+                    registrarErro("ERRO AO ENVIAR RESPOSTA", erro);
+                }
+            }
+        });
+
+        // NOVO ENDPOINT: GERAÇÃO DE ÁUDIO
+        server.createContext("/audio", exchange -> {
+
+            if (!exchange.getRequestMethod().equals("POST")) {
+                enviarErro(exchange, 405, "Método não permitido.");
+                return;
+            }
+
+            if (!autorizado(exchange)) {
+                enviarErro(exchange, 401, "Acesso não autorizado.");
+                return;
+            }
+
+            try {
+
+                byte[] dados = exchange.getRequestBody()
+                    .readNBytes(40001);
+
+                if (dados.length > 40000) {
+                    enviarErro(exchange, 413, "Solicitação muito grande.");
+                    return;
+                }
+
+                JsonObject entrada = JsonParser
+                    .parseString(new String(dados, StandardCharsets.UTF_8))
+                    .getAsJsonObject();
+
+                if (!entrada.has("text") ||
+                    !entrada.get("text").isJsonPrimitive()) {
+                    enviarErro(exchange, 400, "Campo text obrigatório.");
+                    return;
+                }
+
+                String texto = entrada.get("text").getAsString();
+
+                if (texto.isBlank()) {
+                    enviarErro(exchange, 400, "O texto não pode estar vazio.");
+                    return;
+                }
+
+                if (texto.length() > 10000) {
+                    enviarErro(exchange, 413, "Texto excede 10.000 caracteres.");
+                    return;
+                }
+
+                byte[] audio = ELEVENLABS.gerarAudio(texto);
+
+                exchange.getResponseHeaders().set(
+                    "Content-Type", "audio/mpeg"
+                );
+
+                exchange.getResponseHeaders().set(
+                    "Content-Disposition",
+                    "attachment; filename=isabella.mp3"
+                );
+
+                exchange.sendResponseHeaders(200, audio.length);
+
+                try (var saida = exchange.getResponseBody()) {
+                    saida.write(audio);
+                }
+
+            } catch (Exception e) {
+
+                registrarErro("ERRO AO GERAR ÁUDIO", e);
+
+                try {
+                    enviarErro(exchange, 503,
+                        "Não foi possível gerar o áudio agora.");
+                } catch (IOException erro) {
+                    registrarErro("ERRO AO ENVIAR ERRO DE ÁUDIO", erro);
                 }
             }
         });
 
         server.start();
 
-        System.out.println(
-            "Isabella AI iniciada na porta " + port
+        System.out.println("Isabella AI iniciada na porta " + port);
+    }
+
+    private static boolean autorizado(HttpExchange exchange) {
+
+        String tokenConfigurado =
+            System.getenv("API_ACCESS_TOKEN");
+
+        String autorizacao =
+            exchange.getRequestHeaders().getFirst("Authorization");
+
+        if (tokenConfigurado == null ||
+            tokenConfigurado.isBlank() ||
+            autorizacao == null) {
+            return false;
+        }
+
+        String esperado = "Bearer " + tokenConfigurado;
+
+        return MessageDigest.isEqual(
+            esperado.getBytes(StandardCharsets.UTF_8),
+            autorizacao.getBytes(StandardCharsets.UTF_8)
         );
+    }
+
+    private static void registrarErro(String titulo, Exception e) {
+        System.err.println(titulo);
+        System.err.println("Tipo: " + e.getClass().getName());
+        System.err.println("Mensagem: " + e.getMessage());
+        e.printStackTrace(System.err);
     }
 
     private static void enviarErro(
@@ -310,7 +254,6 @@ public class Main {
     ) throws IOException {
 
         JsonObject erro = new JsonObject();
-
         erro.addProperty("status", "error");
         erro.addProperty("message", mensagem);
 
@@ -328,11 +271,7 @@ public class Main {
             "application/json; charset=UTF-8"
         );
 
-        enviar(
-            exchange,
-            codigo,
-            gson.toJson(objeto)
-        );
+        enviar(exchange, codigo, gson.toJson(objeto));
     }
 
     private static void enviar(
@@ -341,9 +280,7 @@ public class Main {
         String resposta
     ) throws IOException {
 
-        byte[] dados = resposta.getBytes(
-            StandardCharsets.UTF_8
-        );
+        byte[] dados = resposta.getBytes(StandardCharsets.UTF_8);
 
         boolean head = exchange.getRequestMethod()
             .equalsIgnoreCase("HEAD");
