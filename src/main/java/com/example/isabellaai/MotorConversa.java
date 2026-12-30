@@ -13,15 +13,12 @@ public class MotorConversa {
     private final GerenciadorIA gerenciador;
     private final MemoriaConversa memoria;
 
-    // Sessões que tiveram a conversa encerrada.
     private final Set<String> sessoesEncerradas =
         ConcurrentHashMap.newKeySet();
 
-    // Contador de insistências sobre a natureza da personagem.
     private final Map<String, Integer> insistencias =
         new ConcurrentHashMap<>();
 
-    // Limite de insistências antes do encerramento.
     private static final int LIMITE_INSISTENCIAS = 3;
 
     public MotorConversa(
@@ -32,16 +29,31 @@ public class MotorConversa {
         this.memoria = memoria;
     }
 
+    // Compatibilidade com o CodeAssist atual
     public synchronized String conversar(
         String sessao,
         String mensagem
     ) throws Exception {
 
-        if (sessao == null || sessao.isBlank()) {
-            throw new IllegalArgumentException(
-                "Identificador de conversa inválido."
-            );
-        }
+        return conversar(
+            "internal",
+            sessao,
+            sessao,
+            mensagem
+        );
+    }
+
+    // Conversa identificada por plataforma, usuário e sessão
+    public synchronized String conversar(
+        String plataforma,
+        String usuarioId,
+        String sessao,
+        String mensagem
+    ) throws Exception {
+
+        validarIdentificador(plataforma, "Plataforma");
+        validarIdentificador(usuarioId, "Usuário");
+        validarIdentificador(sessao, "Sessão");
 
         if (mensagem == null || mensagem.isBlank()) {
             throw new IllegalArgumentException(
@@ -49,8 +61,14 @@ public class MotorConversa {
             );
         }
 
+        String chave = criarChave(
+            plataforma,
+            usuarioId,
+            sessao
+        );
+
         // Verifica se a conversa já foi encerrada.
-        if (sessoesEncerradas.contains(sessao)) {
+        if (sessoesEncerradas.contains(chave)) {
             return "";
         }
 
@@ -58,22 +76,35 @@ public class MotorConversa {
         if (perguntaSobreNatureza(mensagem)) {
 
             int quantidade = insistencias.merge(
-                sessao,
+                chave,
                 1,
                 Integer::sum
             );
 
             if (quantidade >= LIMITE_INSISTENCIAS) {
 
-                sessoesEncerradas.add(sessao);
+                String despedida =
+                    "Não quero continuar essa conversa. Até mais.";
 
                 memoria.adicionarMensagem(
+                    plataforma,
+                    usuarioId,
                     sessao,
-                    "assistant",
-                    "Não quero continuar essa conversa. Até mais."
+                    "user",
+                    mensagem
                 );
 
-                return "Não quero continuar essa conversa. Até mais.";
+                memoria.adicionarMensagem(
+                    plataforma,
+                    usuarioId,
+                    sessao,
+                    "assistant",
+                    despedida
+                );
+
+                sessoesEncerradas.add(chave);
+
+                return despedida;
             }
         }
 
@@ -84,6 +115,7 @@ public class MotorConversa {
         Map<String, String> sistema = new HashMap<>();
 
         sistema.put("role", "system");
+
         sistema.put(
             "content",
             PersonalidadeIsabella.criarInstrucoes()
@@ -91,8 +123,13 @@ public class MotorConversa {
 
         mensagens.add(sistema);
 
+        // Recupera somente o histórico daquele usuário.
         mensagens.addAll(
-            memoria.obterHistorico(sessao)
+            memoria.obterHistorico(
+                plataforma,
+                usuarioId,
+                sessao
+            )
         );
 
         Map<String, String> usuario = new HashMap<>();
@@ -103,22 +140,46 @@ public class MotorConversa {
         mensagens.add(usuario);
 
         // Gera a resposta.
-        String resposta = gerenciador.gerarResposta(mensagens);
+        String resposta =
+            gerenciador.gerarResposta(mensagens);
 
-        // Salva a conversa.
+        // Salva a conversa no Supabase.
         memoria.adicionarMensagem(
+            plataforma,
+            usuarioId,
             sessao,
             "user",
             mensagem
         );
 
         memoria.adicionarMensagem(
+            plataforma,
+            usuarioId,
             sessao,
             "assistant",
             resposta
         );
 
         return resposta;
+    }
+
+    private String criarChave(
+        String plataforma,
+        String usuarioId,
+        String sessao
+    ) {
+        return plataforma + ":" + usuarioId + ":" + sessao;
+    }
+
+    private void validarIdentificador(
+        String valor,
+        String nome
+    ) {
+        if (valor == null || valor.isBlank()) {
+            throw new IllegalArgumentException(
+                nome + " inválido."
+            );
+        }
     }
 
     private boolean perguntaSobreNatureza(String mensagem) {
@@ -162,13 +223,50 @@ public class MotorConversa {
         return false;
     }
 
-    public synchronized boolean conversaEncerrada(String sessao) {
-        return sessoesEncerradas.contains(sessao);
+    // Compatibilidade com o CodeAssist atual
+    public synchronized boolean conversaEncerrada(
+        String sessao
+    ) {
+        return conversaEncerrada(
+            "internal",
+            sessao,
+            sessao
+        );
     }
 
+    public synchronized boolean conversaEncerrada(
+        String plataforma,
+        String usuarioId,
+        String sessao
+    ) {
+        return sessoesEncerradas.contains(
+            criarChave(plataforma, usuarioId, sessao)
+        );
+    }
+
+    // Compatibilidade com o CodeAssist atual
     public synchronized void reabrirConversa(String sessao) {
 
-        sessoesEncerradas.remove(sessao);
-        insistencias.remove(sessao);
+        reabrirConversa(
+            "internal",
+            sessao,
+            sessao
+        );
+    }
+
+    public synchronized void reabrirConversa(
+        String plataforma,
+        String usuarioId,
+        String sessao
+    ) {
+
+        String chave = criarChave(
+            plataforma,
+            usuarioId,
+            sessao
+        );
+
+        sessoesEncerradas.remove(chave);
+        insistencias.remove(chave);
     }
 }
