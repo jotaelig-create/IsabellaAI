@@ -19,39 +19,16 @@ public class MemoriaConversa {
         String dbUser = System.getenv("DB_USER");
         String dbPassword = System.getenv("DB_PASSWORD");
 
-        System.out.println("=== DIAGNÓSTICO SUPABASE ===");
-
-        System.out.println(
-            "DATABASE_URL configurada: " +
-            (databaseUrl != null && !databaseUrl.isBlank())
-        );
-
-        System.out.println(
-            "DB_USER carregado: " +
-            (dbUser == null ? "NULL" : dbUser)
-        );
-
-        System.out.println(
-            "DB_PASSWORD configurada: " +
-            (dbPassword != null && !dbPassword.isBlank())
-        );
-
         if (databaseUrl == null || databaseUrl.isBlank()) {
-            throw new SQLException(
-                "DATABASE_URL não configurada."
-            );
+            throw new SQLException("DATABASE_URL não configurada.");
         }
 
         if (dbUser == null || dbUser.isBlank()) {
-            throw new SQLException(
-                "DB_USER não configurado."
-            );
+            throw new SQLException("DB_USER não configurado.");
         }
 
         if (dbPassword == null || dbPassword.isBlank()) {
-            throw new SQLException(
-                "DB_PASSWORD não configurada."
-            );
+            throw new SQLException("DB_PASSWORD não configurada.");
         }
 
         return DriverManager.getConnection(
@@ -61,7 +38,17 @@ public class MemoriaConversa {
         );
     }
 
+    // Compatibilidade com o CodeAssist atual
     public synchronized List<Map<String, String>> obterHistorico(
+        String sessao
+    ) {
+        return obterHistorico("internal", sessao, sessao);
+    }
+
+    // Recupera histórico por plataforma, usuário e sessão
+    public synchronized List<Map<String, String>> obterHistorico(
+        String plataforma,
+        String usuarioId,
         String sessao
     ) {
 
@@ -71,6 +58,7 @@ public class MemoriaConversa {
             SELECT role, content
             FROM public.isabella_messages
             WHERE platform = ?
+            AND external_user_id = ?
             AND session_id = ?
             ORDER BY created_at DESC, id DESC
             LIMIT 20
@@ -78,29 +66,21 @@ public class MemoriaConversa {
 
         try (
             Connection conexao = conectar();
-            PreparedStatement comando =
-                conexao.prepareStatement(sql)
+            PreparedStatement comando = conexao.prepareStatement(sql)
         ) {
 
-            comando.setString(1, "internal");
-            comando.setString(2, sessao);
+            comando.setString(1, plataforma);
+            comando.setString(2, usuarioId);
+            comando.setString(3, sessao);
 
             try (ResultSet resultado = comando.executeQuery()) {
 
                 while (resultado.next()) {
 
-                    Map<String, String> mensagem =
-                        new HashMap<>();
+                    Map<String, String> mensagem = new HashMap<>();
 
-                    mensagem.put(
-                        "role",
-                        resultado.getString("role")
-                    );
-
-                    mensagem.put(
-                        "content",
-                        resultado.getString("content")
-                    );
+                    mensagem.put("role", resultado.getString("role"));
+                    mensagem.put("content", resultado.getString("content"));
 
                     historico.add(0, mensagem);
                 }
@@ -117,7 +97,25 @@ public class MemoriaConversa {
         return historico;
     }
 
+    // Compatibilidade com o CodeAssist atual
     public synchronized void adicionarMensagem(
+        String sessao,
+        String papel,
+        String conteudo
+    ) {
+        adicionarMensagem(
+            "internal",
+            sessao,
+            sessao,
+            papel,
+            conteudo
+        );
+    }
+
+    // Salva mensagem identificando plataforma, usuário e sessão
+    public synchronized void adicionarMensagem(
+        String plataforma,
+        String usuarioId,
         String sessao,
         String papel,
         String conteudo
@@ -132,11 +130,13 @@ public class MemoriaConversa {
         String limitar = """
             DELETE FROM public.isabella_messages
             WHERE platform = ?
+            AND external_user_id = ?
             AND session_id = ?
             AND id NOT IN (
                 SELECT id
                 FROM public.isabella_messages
                 WHERE platform = ?
+                AND external_user_id = ?
                 AND session_id = ?
                 ORDER BY created_at DESC, id DESC
                 LIMIT 20
@@ -149,13 +149,11 @@ public class MemoriaConversa {
 
             try {
 
-                try (
-                    PreparedStatement comando =
-                        conexao.prepareStatement(inserir)
-                ) {
+                try (PreparedStatement comando =
+                    conexao.prepareStatement(inserir)) {
 
-                    comando.setString(1, "internal");
-                    comando.setString(2, sessao);
+                    comando.setString(1, plataforma);
+                    comando.setString(2, usuarioId);
                     comando.setString(3, sessao);
                     comando.setString(4, papel);
                     comando.setString(5, conteudo);
@@ -163,15 +161,15 @@ public class MemoriaConversa {
                     comando.executeUpdate();
                 }
 
-                try (
-                    PreparedStatement comando =
-                        conexao.prepareStatement(limitar)
-                ) {
+                try (PreparedStatement comando =
+                    conexao.prepareStatement(limitar)) {
 
-                    comando.setString(1, "internal");
-                    comando.setString(2, sessao);
-                    comando.setString(3, "internal");
-                    comando.setString(4, sessao);
+                    comando.setString(1, plataforma);
+                    comando.setString(2, usuarioId);
+                    comando.setString(3, sessao);
+                    comando.setString(4, plataforma);
+                    comando.setString(5, usuarioId);
+                    comando.setString(6, sessao);
 
                     comando.executeUpdate();
                 }
@@ -193,22 +191,33 @@ public class MemoriaConversa {
         }
     }
 
+    // Compatibilidade com o CodeAssist atual
     public synchronized void limparHistorico(String sessao) {
+        limparHistorico("internal", sessao, sessao);
+    }
+
+    // Limpa somente a sessão especificada daquele usuário e plataforma
+    public synchronized void limparHistorico(
+        String plataforma,
+        String usuarioId,
+        String sessao
+    ) {
 
         String sql = """
             DELETE FROM public.isabella_messages
             WHERE platform = ?
+            AND external_user_id = ?
             AND session_id = ?
             """;
 
         try (
             Connection conexao = conectar();
-            PreparedStatement comando =
-                conexao.prepareStatement(sql)
+            PreparedStatement comando = conexao.prepareStatement(sql)
         ) {
 
-            comando.setString(1, "internal");
-            comando.setString(2, sessao);
+            comando.setString(1, plataforma);
+            comando.setString(2, usuarioId);
+            comando.setString(3, sessao);
 
             comando.executeUpdate();
 
