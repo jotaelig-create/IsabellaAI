@@ -17,11 +17,9 @@ public class Main {
 
     private static final Gson gson = new Gson();
 
-    // Memória compartilhada durante a execução do servidor.
     private static final MemoriaConversa MEMORIA =
         new MemoriaConversa();
 
-    // Um único motor para todas as requisições.
     private static final MotorConversa MOTOR =
         new MotorConversa(
             ConfiguracaoIA.criarGerenciador(),
@@ -127,7 +125,9 @@ public class Main {
                     .parseString(corpo)
                     .getAsJsonObject();
 
+                // Mensagem
                 if (!entrada.has("message") ||
+                    entrada.get("message").isJsonNull() ||
                     !entrada.get("message").isJsonPrimitive()) {
 
                     enviarErro(
@@ -150,10 +150,21 @@ public class Main {
                     return;
                 }
 
+                // Sessão
                 String sessao = "painel-principal";
 
-                if (entrada.has("sessionId") &&
-                    entrada.get("sessionId").isJsonPrimitive()) {
+                if (entrada.has("sessionId")) {
+
+                    if (entrada.get("sessionId").isJsonNull() ||
+                        !entrada.get("sessionId").isJsonPrimitive()) {
+
+                        enviarErro(
+                            exchange,
+                            400,
+                            "Identificador de sessão inválido."
+                        );
+                        return;
+                    }
 
                     sessao = entrada.get("sessionId").getAsString();
                 }
@@ -167,7 +178,70 @@ public class Main {
                     return;
                 }
 
+                // Plataforma
+                // Mantém compatibilidade com o CodeAssist antigo.
+                String plataforma = "internal";
+
+                if (entrada.has("platform")) {
+
+                    if (entrada.get("platform").isJsonNull() ||
+                        !entrada.get("platform").isJsonPrimitive()) {
+
+                        enviarErro(
+                            exchange,
+                            400,
+                            "Identificador de plataforma inválido."
+                        );
+                        return;
+                    }
+
+                    plataforma =
+                        entrada.get("platform").getAsString();
+                }
+
+                if (!plataforma.matches("[A-Za-z0-9_-]{1,32}")) {
+                    enviarErro(
+                        exchange,
+                        400,
+                        "Identificador de plataforma inválido."
+                    );
+                    return;
+                }
+
+                // Usuário
+                // No formato antigo, usa a sessão como identificador.
+                String usuarioId = sessao;
+
+                if (entrada.has("userId")) {
+
+                    if (entrada.get("userId").isJsonNull() ||
+                        !entrada.get("userId").isJsonPrimitive()) {
+
+                        enviarErro(
+                            exchange,
+                            400,
+                            "Identificador de usuário inválido."
+                        );
+                        return;
+                    }
+
+                    usuarioId =
+                        entrada.get("userId").getAsString();
+                }
+
+                if (!usuarioId.matches("[A-Za-z0-9_-]{1,128}")) {
+                    enviarErro(
+                        exchange,
+                        400,
+                        "Identificador de usuário inválido."
+                    );
+                    return;
+                }
+
+                // Chama o novo método com os três identificadores.
                 String resposta = MOTOR.conversar(
+                    plataforma,
+                    usuarioId,
                     sessao,
                     mensagem
                 );
