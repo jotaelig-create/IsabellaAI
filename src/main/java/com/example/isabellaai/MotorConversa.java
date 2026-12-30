@@ -9,12 +9,26 @@ import java.util.Map;
 public class MotorConversa {
 
     private final GerenciadorIA gerenciador;
+    private final MemoriaConversa memoria;
 
-    public MotorConversa(GerenciadorIA gerenciador) {
+    public MotorConversa(
+        GerenciadorIA gerenciador,
+        MemoriaConversa memoria
+    ) {
         this.gerenciador = gerenciador;
+        this.memoria = memoria;
     }
 
-    public String conversar(String mensagem) throws Exception {
+    public synchronized String conversar(
+        String sessao,
+        String mensagem
+    ) throws Exception {
+
+        if (sessao == null || sessao.isBlank()) {
+            throw new IllegalArgumentException(
+                "Identificador de conversa inválido."
+            );
+        }
 
         if (mensagem == null || mensagem.isBlank()) {
             throw new IllegalArgumentException(
@@ -22,9 +36,11 @@ public class MotorConversa {
             );
         }
 
-        List<Map<String, String>> mensagens = new ArrayList<>();
+        List<Map<String, String>> mensagens =
+            new ArrayList<>();
 
         Map<String, String> sistema = new HashMap<>();
+
         sistema.put("role", "system");
         sistema.put(
             "content",
@@ -33,12 +49,31 @@ public class MotorConversa {
 
         mensagens.add(sistema);
 
+        mensagens.addAll(
+            memoria.obterHistorico(sessao)
+        );
+
         Map<String, String> usuario = new HashMap<>();
+
         usuario.put("role", "user");
         usuario.put("content", mensagem);
 
         mensagens.add(usuario);
 
-        return gerenciador.gerarResposta(mensagens);
+        String resposta = gerenciador.gerarResposta(mensagens);
+
+        memoria.adicionarMensagem(
+            sessao,
+            "user",
+            mensagem
+        );
+
+        memoria.adicionarMensagem(
+            sessao,
+            "assistant",
+            resposta
+        );
+
+        return resposta;
     }
 }
