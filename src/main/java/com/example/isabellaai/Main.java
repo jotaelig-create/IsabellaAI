@@ -12,6 +12,9 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.text.Normalizer;
+import java.util.Base64;
+import java.util.Locale;
 
 public class Main {
 
@@ -56,7 +59,7 @@ public class Main {
             enviarJson(exchange, 200, resposta);
         });
 
-        // ENDPOINT DE CONVERSA
+        // ENDPOINT DE CONVERSA COM INTEGRAÇÃO DE ÁUDIO
         server.createContext("/chat", exchange -> {
 
             if (!exchange.getRequestMethod().equals("POST")) {
@@ -80,19 +83,26 @@ public class Main {
                 }
 
                 JsonObject entrada = JsonParser
-                    .parseString(new String(dados, StandardCharsets.UTF_8))
+                    .parseString(new String(
+                        dados,
+                        StandardCharsets.UTF_8
+                    ))
                     .getAsJsonObject();
 
                 if (!entrada.has("message") ||
                     !entrada.get("message").isJsonPrimitive()) {
-                    enviarErro(exchange, 400, "Campo message obrigatório.");
+
+                    enviarErro(exchange, 400,
+                        "Campo message obrigatório.");
                     return;
                 }
 
-                String mensagem = entrada.get("message").getAsString();
+                String mensagem =
+                    entrada.get("message").getAsString();
 
                 if (mensagem.isBlank()) {
-                    enviarErro(exchange, 400, "A mensagem não pode estar vazia.");
+                    enviarErro(exchange, 400,
+                        "A mensagem não pode estar vazia.");
                     return;
                 }
 
@@ -112,10 +122,12 @@ public class Main {
                     !plataforma.matches("[A-Za-z0-9_-]{1,32}") ||
                     !usuarioId.matches("[A-Za-z0-9_-]{1,128}")) {
 
-                    enviarErro(exchange, 400, "Identificador inválido.");
+                    enviarErro(exchange, 400,
+                        "Identificador inválido.");
                     return;
                 }
 
+                // Gera primeiro a resposta textual.
                 String resposta = MOTOR.conversar(
                     plataforma,
                     usuarioId,
@@ -128,6 +140,123 @@ public class Main {
                 saida.addProperty("status", "success");
                 saida.addProperty("response", resposta);
 
+                // Verifica se existe motivo para enviar áudio.
+                boolean deveEnviarAudio =
+                    deveEnviarAudio(mensagem);
+
+                if (deveEnviarAudio) {
+
+                    if (resposta == null || resposta.isBlank()) {
+
+                        saida.addProperty(
+                            "audioStatus",
+                            "no_response"
+                        );
+
+                    } else if (resposta.length() > 10000) {
+
+                        saida.addProperty(
+                            "audioStatus",
+                            "text_too_long"
+                        );
+
+                    } else {
+
+                        // Reserva um dos três áudios.
+                        int numeroAudio =
+                            CONTROLE_AUDIO.reservarAudio(
+                                plataforma,
+                                usuarioId,
+                                sessao
+                            );
+
+                        if (numeroAudio == -1) {
+
+                            saida.addProperty(
+                                "audioStatus",
+                                "limit_reached"
+                            );
+
+                            saida.addProperty(
+                                "audioCount",
+                                3
+                            );
+
+                        } else {
+
+                            try {
+
+                                byte[] audio =
+                                    ELEVENLABS.gerarAudio(resposta);
+
+                                String audioBase64 =
+                                    Base64.getEncoder()
+                                        .encodeToString(audio);
+
+                                saida.addProperty(
+                                    "audioStatus",
+                                    "success"
+                                );
+
+                                saida.addProperty(
+                                    "audioIncluded",
+                                    true
+                                );
+
+                                saida.addProperty(
+                                    "audioFormat",
+                                    "mp3"
+                                );
+
+                                saida.addProperty(
+                                    "audioBase64",
+                                    audioBase64
+                                );
+
+                                saida.addProperty(
+                                    "audioCount",
+                                    numeroAudio
+                                );
+
+                            } catch (Exception erroGeracao) {
+
+                                try {
+
+                                    CONTROLE_AUDIO.cancelarReserva(
+                                        plataforma,
+                                        usuarioId,
+                                        sessao
+                                    );
+
+                                } catch (Exception erroCancelamento) {
+
+                                    registrarErro(
+                                        "ERRO AO DEVOLVER RESERVA",
+                                        erroCancelamento
+                                    );
+                                }
+
+                                registrarErro(
+                                    "ERRO AO GERAR ÁUDIO NO CHAT",
+                                    erroGeracao
+                                );
+
+                                saida.addProperty(
+                                    "audioStatus",
+                                    "generation_failed"
+                                );
+                            }
+                        }
+                    }
+
+                } else {
+
+                    saida.addProperty(
+                        "audioStatus",
+                        "not_requested"
+                    );
+                }
+
                 enviarJson(exchange, 200, saida);
 
             } catch (Exception e) {
@@ -138,12 +267,15 @@ public class Main {
                     enviarErro(exchange, 503,
                         "Não foi possível gerar uma resposta agora.");
                 } catch (IOException erro) {
-                    registrarErro("ERRO AO ENVIAR RESPOSTA", erro);
+                    registrarErro(
+                        "ERRO AO ENVIAR RESPOSTA",
+                        erro
+                    );
                 }
             }
         });
 
-        // ENDPOINT DE GERAÇÃO DE ÁUDIO COM LIMITE DE 3
+        // ENDPOINT INDEPENDENTE DE GERAÇÃO DE ÁUDIO
         server.createContext("/audio", exchange -> {
 
             if (!exchange.getRequestMethod().equals("POST")) {
@@ -162,25 +294,31 @@ public class Main {
                     .readNBytes(40001);
 
                 if (dados.length > 40000) {
-                    enviarErro(exchange, 413, "Solicitação muito grande.");
+                    enviarErro(exchange, 413,
+                        "Solicitação muito grande.");
                     return;
                 }
 
                 JsonObject entrada = JsonParser
-                    .parseString(new String(dados, StandardCharsets.UTF_8))
+                    .parseString(new String(
+                        dados,
+                        StandardCharsets.UTF_8
+                    ))
                     .getAsJsonObject();
 
                 if (!entrada.has("text") ||
                     !entrada.get("text").isJsonPrimitive()) {
 
-                    enviarErro(exchange, 400, "Campo text obrigatório.");
+                    enviarErro(exchange, 400,
+                        "Campo text obrigatório.");
                     return;
                 }
 
                 String texto = entrada.get("text").getAsString();
 
                 if (texto.isBlank()) {
-                    enviarErro(exchange, 400, "O texto não pode estar vazio.");
+                    enviarErro(exchange, 400,
+                        "O texto não pode estar vazio.");
                     return;
                 }
 
@@ -190,7 +328,6 @@ public class Main {
                     return;
                 }
 
-                // Identificação da conversa
                 String sessao = entrada.has("sessionId")
                     ? entrada.get("sessionId").getAsString()
                     : "painel-principal";
@@ -207,11 +344,11 @@ public class Main {
                     !plataforma.matches("[A-Za-z0-9_-]{1,32}") ||
                     !usuarioId.matches("[A-Za-z0-9_-]{1,128}")) {
 
-                    enviarErro(exchange, 400, "Identificador inválido.");
+                    enviarErro(exchange, 400,
+                        "Identificador inválido.");
                     return;
                 }
 
-                // Reserva um dos três áudios
                 int numeroAudio = CONTROLE_AUDIO.reservarAudio(
                     plataforma,
                     usuarioId,
@@ -233,7 +370,6 @@ public class Main {
                     return;
                 }
 
-                // Geração do áudio
                 byte[] audio;
 
                 try {
@@ -287,7 +423,10 @@ public class Main {
                     enviarErro(exchange, 503,
                         "Não foi possível gerar o áudio agora.");
                 } catch (IOException erro) {
-                    registrarErro("ERRO AO ENVIAR ERRO DE ÁUDIO", erro);
+                    registrarErro(
+                        "ERRO AO ENVIAR ERRO DE ÁUDIO",
+                        erro
+                    );
                 }
             }
         });
@@ -297,6 +436,84 @@ public class Main {
         System.out.println(
             "Isabella AI iniciada na porta " + port
         );
+    }
+
+    // DECIDE QUANDO O CHAT DEVE GERAR ÁUDIO
+    private static boolean deveEnviarAudio(String mensagem) {
+
+        String texto = normalizar(mensagem);
+
+        String[] pedidosDeAudio = {
+
+            "manda um audio",
+            "me manda um audio",
+            "envia um audio",
+            "quero um audio",
+            "responde por audio",
+            "responda por audio",
+            "fala por audio",
+            "me responde por voz",
+            "responde com sua voz",
+            "quero ouvir sua voz",
+            "manda sua voz",
+            "grava um audio",
+            "grave um audio",
+            "pode mandar audio",
+            "fala comigo por audio"
+        };
+
+        String[] duvidasSobreIA = {
+
+            "voce e uma ia",
+            "voce e ia",
+            "voce e inteligencia artificial",
+            "voce e um robo",
+            "voce e virtual",
+            "voce e uma personagem",
+            "voce e um bot",
+            "voce e uma pessoa real",
+            "voce existe de verdade",
+            "voce e humana",
+            "voce e uma mulher real",
+            "foi feita por uma ia",
+            "foi criada por inteligencia artificial",
+            "estou falando com uma ia",
+            "estou falando com um bot",
+            "isso e uma ia",
+            "parece uma ia",
+            "duvido que seja humana",
+            "prova que nao e ia",
+            "nao acredito que voce seja real"
+        };
+
+        return contemAlgumTermo(texto, pedidosDeAudio)
+            || contemAlgumTermo(texto, duvidasSobreIA);
+    }
+
+    private static boolean contemAlgumTermo(
+        String texto,
+        String[] termos
+    ) {
+
+        for (String termo : termos) {
+            if (texto.contains(termo)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static String normalizar(String texto) {
+
+        if (texto == null) {
+            return "";
+        }
+
+        return Normalizer.normalize(
+            texto.toLowerCase(Locale.ROOT),
+            Normalizer.Form.NFD
+        ).replaceAll("\\p{M}", "");
     }
 
     // AUTENTICAÇÃO
@@ -322,7 +539,10 @@ public class Main {
         );
     }
 
-    private static void registrarErro(String titulo, Exception e) {
+    private static void registrarErro(
+        String titulo,
+        Exception e
+    ) {
 
         System.err.println(titulo);
         System.err.println("Tipo: " + e.getClass().getName());
