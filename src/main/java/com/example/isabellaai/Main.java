@@ -29,6 +29,9 @@ public class Main {
     private static final ElevenLabsService ELEVENLABS =
         new ElevenLabsService();
 
+    private static final ControleAudio CONTROLE_AUDIO =
+        new ControleAudio();
+
     public static void main(String[] args) throws IOException {
 
         int port = Integer.parseInt(
@@ -53,6 +56,7 @@ public class Main {
             enviarJson(exchange, 200, resposta);
         });
 
+        // ENDPOINT DE CONVERSA
         server.createContext("/chat", exchange -> {
 
             if (!exchange.getRequestMethod().equals("POST")) {
@@ -120,6 +124,7 @@ public class Main {
                 );
 
                 JsonObject saida = new JsonObject();
+
                 saida.addProperty("status", "success");
                 saida.addProperty("response", resposta);
 
@@ -138,7 +143,7 @@ public class Main {
             }
         });
 
-        // NOVO ENDPOINT: GERAÇÃO DE ÁUDIO
+        // ENDPOINT DE GERAÇÃO DE ÁUDIO COM LIMITE DE 3
         server.createContext("/audio", exchange -> {
 
             if (!exchange.getRequestMethod().equals("POST")) {
@@ -167,6 +172,7 @@ public class Main {
 
                 if (!entrada.has("text") ||
                     !entrada.get("text").isJsonPrimitive()) {
+
                     enviarErro(exchange, 400, "Campo text obrigatório.");
                     return;
                 }
@@ -179,19 +185,92 @@ public class Main {
                 }
 
                 if (texto.length() > 10000) {
-                    enviarErro(exchange, 413, "Texto excede 10.000 caracteres.");
+                    enviarErro(exchange, 413,
+                        "Texto excede 10.000 caracteres.");
                     return;
                 }
 
-                byte[] audio = ELEVENLABS.gerarAudio(texto);
+                // Identificação da conversa
+                String sessao = entrada.has("sessionId")
+                    ? entrada.get("sessionId").getAsString()
+                    : "painel-principal";
+
+                String plataforma = entrada.has("platform")
+                    ? entrada.get("platform").getAsString()
+                    : "internal";
+
+                String usuarioId = entrada.has("userId")
+                    ? entrada.get("userId").getAsString()
+                    : sessao;
+
+                if (!sessao.matches("[A-Za-z0-9_-]{1,64}") ||
+                    !plataforma.matches("[A-Za-z0-9_-]{1,32}") ||
+                    !usuarioId.matches("[A-Za-z0-9_-]{1,128}")) {
+
+                    enviarErro(exchange, 400, "Identificador inválido.");
+                    return;
+                }
+
+                // Reserva um dos três áudios
+                int numeroAudio = CONTROLE_AUDIO.reservarAudio(
+                    plataforma,
+                    usuarioId,
+                    sessao
+                );
+
+                if (numeroAudio == -1) {
+
+                    JsonObject limite = new JsonObject();
+
+                    limite.addProperty("status", "limit_reached");
+                    limite.addProperty(
+                        "message",
+                        "Esta conversa já utilizou os três áudios disponíveis."
+                    );
+                    limite.addProperty("audioCount", 3);
+
+                    enviarJson(exchange, 429, limite);
+                    return;
+                }
+
+                // Geração do áudio
+                byte[] audio;
+
+                try {
+
+                    audio = ELEVENLABS.gerarAudio(texto);
+
+                } catch (Exception erroGeracao) {
+
+                    try {
+                        CONTROLE_AUDIO.cancelarReserva(
+                            plataforma,
+                            usuarioId,
+                            sessao
+                        );
+                    } catch (Exception erroCancelamento) {
+                        registrarErro(
+                            "ERRO AO DEVOLVER RESERVA DE ÁUDIO",
+                            erroCancelamento
+                        );
+                    }
+
+                    throw erroGeracao;
+                }
 
                 exchange.getResponseHeaders().set(
-                    "Content-Type", "audio/mpeg"
+                    "Content-Type",
+                    "audio/mpeg"
                 );
 
                 exchange.getResponseHeaders().set(
                     "Content-Disposition",
                     "attachment; filename=isabella.mp3"
+                );
+
+                exchange.getResponseHeaders().set(
+                    "X-Audio-Count",
+                    String.valueOf(numeroAudio)
                 );
 
                 exchange.sendResponseHeaders(200, audio.length);
@@ -215,9 +294,12 @@ public class Main {
 
         server.start();
 
-        System.out.println("Isabella AI iniciada na porta " + port);
+        System.out.println(
+            "Isabella AI iniciada na porta " + port
+        );
     }
 
+    // AUTENTICAÇÃO
     private static boolean autorizado(HttpExchange exchange) {
 
         String tokenConfigurado =
@@ -241,9 +323,11 @@ public class Main {
     }
 
     private static void registrarErro(String titulo, Exception e) {
+
         System.err.println(titulo);
         System.err.println("Tipo: " + e.getClass().getName());
         System.err.println("Mensagem: " + e.getMessage());
+
         e.printStackTrace(System.err);
     }
 
@@ -254,6 +338,7 @@ public class Main {
     ) throws IOException {
 
         JsonObject erro = new JsonObject();
+
         erro.addProperty("status", "error");
         erro.addProperty("message", mensagem);
 
