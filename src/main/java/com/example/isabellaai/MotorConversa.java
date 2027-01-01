@@ -67,12 +67,10 @@ public class MotorConversa {
             sessao
         );
 
-        // Verifica se a conversa já foi encerrada.
         if (sessoesEncerradas.contains(chave)) {
             return "";
         }
 
-        // Verifica insistências sobre a natureza da personagem.
         if (perguntaSobreNatureza(mensagem)) {
 
             int quantidade = insistencias.merge(
@@ -108,6 +106,12 @@ public class MotorConversa {
             }
         }
 
+        // Combina identidade e comportamento natural.
+        String instrucoes =
+            PersonalidadeIsabella.criarInstrucoes()
+            + "\n\n"
+            + NaturalidadeHumana.criarInstrucoes();
+
         // Monta o contexto enviado ao provedor de IA.
         List<Map<String, String>> mensagens =
             new ArrayList<>();
@@ -115,11 +119,7 @@ public class MotorConversa {
         Map<String, String> sistema = new HashMap<>();
 
         sistema.put("role", "system");
-
-        sistema.put(
-            "content",
-            PersonalidadeIsabella.criarInstrucoes()
-        );
+        sistema.put("content", instrucoes);
 
         mensagens.add(sistema);
 
